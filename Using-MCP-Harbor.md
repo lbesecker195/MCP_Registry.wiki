@@ -2,7 +2,7 @@
 
 ## Finding a server
 
-[Browse MCP servers](https://ai.mcpharbor.dev/servers) searches names, titles, descriptions, tags and the names of the tools each server exposes, so a query like `create_issue` finds servers by what they can do, not only by what they are called. Filter by transport (`stdio`, `streamable-http`, `sse`) or by tag.
+[Browse MCP servers](https://ai.mcpharbor.dev/servers) searches names, titles, descriptions, tags and the names of the tools each server exposes, so a query like `create_issue` finds servers by what they can do, not only by what they are called. Filter by transport (`stdio`, `streamable-http`, `sse`). There is no browsing by tag: too few listings carry tags for a tag page to be useful, though search still matches them.
 
 Every card shows the server's logo — see [where logos come from](How-Data-Is-Collected#logos) — and how many tools it has.
 

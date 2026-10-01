@@ -12,7 +12,7 @@ GET /api/v0/servers
 |---|---|
 | `q` (or `search`) | Matches names, titles, descriptions, tags and tool names |
 | `transport` | `stdio`, `streamable-http` or `sse` |
-| `tag` | One tag |
+| `tag` | One tag. The website no longer browses by tag, but the API still filters by it. |
 | `limit` | Page size, default 30, at most 100 |
 | `offset` | Where to start |
 
