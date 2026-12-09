@@ -30,6 +30,7 @@ CI rejects unformatted code, so run `mix format` before pushing.
 - **Styling:** Tailwind with semantic tokens only — `bg-canvas`, `text-ink`, `border-rule`, `bg-brand`. No `dark:` variants and no hard-coded colours; the tokens carry both themes.
 - **Analytics:** only through `McpRegistry.Analytics.track/2`, and never with request parameters, search text or credentials in an event.
 - **Google Analytics:** the gtag.js snippet lives in one component, `Layouts.google_tag/1`. The root layout and the standalone error page both render it, so every page, 404s included, is counted. Change the measurement ID there and nowhere else.
+- **Seriously Simple Analytics:** the same shape. The `wa.js` snippet lives in `Layouts.analytics_tag/1`, rendered by both heads, and it takes its account ID from `McpRegistry.Analytics` — the one the server-side pings use, so the browser tag and the agent traffic report into a single dashboard. With no account ID configured it renders nothing, and a blank `SSA_ACCOUNT_ID` counts as none.
 - **Listing origin** (`local`, `seed`, `official`) is never set from user input.
 - **External HTTP in tests** goes through `Req.Test` stubs; nothing in the suite touches the network.
 - **One change, one issue, one branch, one pull request.**

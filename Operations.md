@@ -5,10 +5,47 @@
 Every merge to `main` runs three jobs in order:
 
 1. **test** — `mix format --check-formatted`, compile with warnings as errors, and the test suite.
-2. **deploy** — builds a release and installs it on the host, running migrations on start.
+2. **deploy** — builds a release, installs it on the host, and restarts each instance in turn, running migrations on start.
 3. **publish-mcp-registry** — republishes `server.json` to the official MCP Registry (below).
 
 `deploy/deploy.sh` does the same by hand, and sets up a new host.
+
+The deploy restarts one instance at a time and waits for it to answer on its own
+port before touching the next, so [MCP Harbor](https://ai.mcpharbor.dev/) keeps
+serving throughout. If an instance will not come up, the release symlink goes
+back and every instance is restarted onto the previous release.
+
+CI runs the copy of the receiver already installed at
+`/usr/local/sbin/mcp-registry-receive`. Editing `deploy/receive-release.sh` does
+not change what the next merge does — only a manual deploy replaces the
+installed copy.
+
+## Instances and the load balancer
+
+nginx round-robins over two instances of the `mcp-registry@.service` template,
+each named for the port it serves:
+
+| Instance | Port | Role |
+|---|---|---|
+| `mcp-registry@4610` | 4610 | HTTP, and the sole owner of the official-registry scheduler |
+| `mcp-registry@4611` | 4611 | HTTP only (`OFFICIAL_REGISTRY_SYNC=false`) |
+
+- Per-instance overrides live in `/etc/mcp-registry-<port>.env`, loaded *after*
+  the shared `/etc/mcp-registry.env`. They have to be an `EnvironmentFile=`, not
+  `Environment=` lines: `EnvironmentFile=` always wins over `Environment=`
+  whatever order they appear in, so every instance would otherwise bind the
+  same port.
+- Only one instance may run the scheduler. It is a plain GenServer with no
+  leader election, so two would both tick and sync.
+- `systemctl restart mcp-registry@4610` is invisible to visitors:
+  `max_fails=3 fail_timeout=10s` drops a restarting instance from rotation.
+- `mcp-registry-healthcheck@<port>.timer` polls each instance over HTTP every
+  two minutes and restarts one that fails three times in a row — but never if
+  its sibling is also unhealthy, so a bad release cannot be restart-looped.
+- The old single-instance `mcp-registry.service` is **retired and disabled**. It
+  must never run alongside the instances: it takes `PORT` from the shared env
+  file, so it and that instance fight over the listener and the loser
+  crash-loops.
 
 ## Publishing to the official registry
 
@@ -33,13 +70,39 @@ Set in the host's environment file.
 | `DOCUMENTS_ENABLED` | the llms.txt / AGENTS.md fetcher |
 | `DISCOVERY_PUSH`, `INDEXNOW_KEY` | announcing new and changed pages to search engines |
 | `GEO_BLOCK_ENABLED`, `GEOIP_SOURCE`, `MAXMIND_LICENSE_KEY` | optional city-level geo block; off unless enabled |
-| `SSA_ACCOUNT_ID`, `SSA_PROJECT` | usage analytics via [SeriouslySimpleAnalytics](https://seriouslysimpleanalytics.com) |
+| `SSA_ACCOUNT_ID`, `SSA_PROJECT` | usage analytics via [SeriouslySimpleAnalytics](https://seriouslysimpleanalytics.com/) |
 
 Each scheduler can be switched off on its own with its `*_ENABLED` variable and a restart; no code change is needed.
 
+### Analytics
+
+One account ID drives both halves: the `wa.js` browser tag and the server-side
+pings that count agents and crawlers, which never run JavaScript. The tag is
+rendered by `Layouts.analytics_tag/1` in both of the site's `<head>`s — the root
+layout and the standalone error page — so every page is covered, 404s included.
+
+A blank `SSA_ACCOUNT_ID` counts as unset. That matters because a manual deploy
+rewrites the host's env file wholesale: a value that is not carried over does
+not merely revert, it silently switches analytics off everywhere while the site
+keeps working normally.
+
 ## Memory
 
-The app runs under systemd with `MemoryHigh=2G` (soft — the kernel throttles past it) and `MemoryMax=3G` (hard). If pages slow down while the host has free memory, read the service's cgroup `memory.events`: a rising `high` count means the app is being throttled at its own limit, not starved by the machine.
+Each instance runs with `MemoryMax=3G` and `OOMPolicy=kill` — a hard ceiling
+only, and **no `MemoryHigh`**. The host also has 20 GB of swap with
+`vm.swappiness=10`.
+
+The soft limit is deliberately gone. `MemoryHigh=2G` is what caused the
+14-hour outage on 2026-12-08: the cgroup parked between the soft and hard
+limits, so the kernel throttled it indefinitely, `MemoryMax` was never reached,
+nothing exited, and `Restart=on-failure` therefore never fired. A stall is
+invisible to a restart policy that only watches for exits. A hard ceiling, by
+contrast, ends in a kill and a 5-second restart of that one instance while its
+sibling keeps serving.
+
+If pages slow down while the host has free memory, read the instance's cgroup
+`memory.events`. A rising `high` count would mean a soft limit has been
+reintroduced; `max` and `oom_kill` counts are the hard ceiling doing its job.
 
 ## Useful commands
 
