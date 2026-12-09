@@ -8,7 +8,11 @@ Every merge to `main` runs three jobs in order:
 2. **deploy** — builds a release, installs it on the host, and restarts each instance in turn, running migrations on start.
 3. **publish-mcp-registry** — republishes `server.json` to the official MCP Registry (below).
 
-`deploy/deploy.sh` does the same by hand, and sets up a new host.
+`deploy/deploy.sh` does the same by hand, and sets up a new host: it reads
+`APP_PORTS` from `deploy/.env` and provisions one instance per port — the unit,
+its generated `/etc/mcp-registry-<port>.env`, a health-check timer each, and an
+nginx upstream built from the same list. Production is `APP_PORTS="4610 4611"`.
+A `.env` that sets only the older `APP_PORT` keeps its single instance.
 
 The deploy restarts one instance at a time and waits for it to answer on its own
 port before touching the next, so [MCP Harbor](https://ai.mcpharbor.dev/) keeps
@@ -30,13 +34,15 @@ each named for the port it serves:
 | `mcp-registry@4610` | 4610 | HTTP, and the sole owner of the official-registry scheduler |
 | `mcp-registry@4611` | 4611 | HTTP only (`OFFICIAL_REGISTRY_SYNC=false`) |
 
-- Per-instance overrides live in `/etc/mcp-registry-<port>.env`, loaded *after*
-  the shared `/etc/mcp-registry.env`. They have to be an `EnvironmentFile=`, not
+- Per-instance overrides live in `/etc/mcp-registry-<port>.env`, **generated**
+  from `APP_PORTS` by `remote-install.sh` — a manual deploy rewrites them, so do
+  not hand-edit them. They are loaded *after* the shared `/etc/mcp-registry.env`. They have to be an `EnvironmentFile=`, not
   `Environment=` lines: `EnvironmentFile=` always wins over `Environment=`
   whatever order they appear in, so every instance would otherwise bind the
   same port.
 - Only one instance may run the scheduler. It is a plain GenServer with no
-  leader election, so two would both tick and sync.
+  leader election, so two would both tick and sync. The first port in
+  `APP_PORTS` gets `OFFICIAL_REGISTRY_SYNC=true`; the rest get `false`.
 - `systemctl restart mcp-registry@4610` is invisible to visitors:
   `max_fails=3 fail_timeout=10s` drops a restarting instance from rotation.
 - `mcp-registry-healthcheck@<port>.timer` polls each instance over HTTP every
@@ -60,7 +66,8 @@ Set in the host's environment file.
 
 | Variable | Purpose |
 |---|---|
-| `PHX_HOST`, `PORT`, `PHX_IP`, `PHX_SERVER` | where the site is served |
+| `PHX_HOST`, `PORT`, `PHX_IP`, `PHX_SERVER` | where the site is served; each instance overrides `PORT` from its own env file |
+| `APP_PORTS` (`deploy/.env` only) | the ports to run instances on, one each, whitespace-separated |
 | `DATABASE_URL`, `POOL_SIZE` | PostgreSQL |
 | `SECRET_KEY_BASE` | session signing |
 | `REGISTRY_PUBLISH_TOKEN` | lets API and MCP submissions publish immediately, and authorises review |
